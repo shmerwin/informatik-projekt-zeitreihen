@@ -6,6 +6,7 @@ Mit Wochenkontext: ``python -m src.transformer.train --window-size 168``
 
 import argparse
 import json
+from pathlib import Path
 
 import matplotlib
 
@@ -18,7 +19,7 @@ from tensorflow.keras import layers
 
 from ..forecaster.common import (
     ALPHA, ANOMALY_FEATURE, AUXILIARY_FEATURES, DATA_PATH, FEATURES, QUANTILES,
-    ROOT, WINDOW_SIZE, WINDOW_SIZES, QuantileLoss, check_window_size,
+    ROOT, WINDOW_SIZE, WINDOW_SIZES, QuantileLoss, candidates_from, check_window_size,
     evaluation_metadata, fit_calibrator, fit_scaler, load_data, make_windows,
     model_dir_for_window, model_inputs, predict_quantiles,
     select_by_validation_loss, set_seed, split_masks,
@@ -139,8 +140,9 @@ def build_model(n_sensors, history_channels, params, window_size=WINDOW_SIZE):
     return model
 
 
-def train(window_size=WINDOW_SIZE, model_dir=None):
+def train(window_size=WINDOW_SIZE, model_dir=None, params_from=None):
     window_size = check_window_size(window_size)
+    candidates = candidates_from(params_from) if params_from else CANDIDATES
     model_dir = model_dir or model_dir_for_window(MODEL_DIR, window_size)
     model_dir.mkdir(parents=True, exist_ok=True)
     df = load_data(DATA_PATH)
@@ -183,7 +185,7 @@ def train(window_size=WINDOW_SIZE, model_dir=None):
 
     tf.keras.backend.clear_session()
     selected, trials = select_by_validation_loss(
-        CANDIDATES, run_candidate, INITIAL_EPOCHS, MAX_EPOCHS,
+        candidates, run_candidate, INITIAL_EPOCHS, MAX_EPOCHS,
         REDUCTION_FACTOR,
     )
     training = masks["train"] | masks["tune"]
@@ -224,6 +226,7 @@ def train(window_size=WINDOW_SIZE, model_dir=None):
         "parameters": model.count_params(),
         "model_search": {
             "objective": "successive halving; minimum tune val_loss",
+            "params_from": str(params_from) if params_from else None,
             "initial_epochs": INITIAL_EPOCHS,
             "reduction_factor": REDUCTION_FACTOR,
             "max_epochs": MAX_EPOCHS,
@@ -282,8 +285,13 @@ def main():
         "--window-size", type=int, default=WINDOW_SIZE, choices=WINDOW_SIZES,
         help="Kontextstunden; 168 speichert nach saved_models/transformer_168h",
     )
+    parser.add_argument(
+        "--params-from", type=Path,
+        help="Architektur aus diesem Modellordner übernehmen statt neu zu suchen, "
+             "z. B. saved_models/transformer",
+    )
     args = parser.parse_args()
-    train(args.window_size)
+    train(args.window_size, params_from=args.params_from)
 
 
 if __name__ == "__main__":

@@ -42,6 +42,19 @@ ALPHA = 0.01
 SEED = 42
 
 
+def candidates_from(model_dir):
+    """Übernimmt die gewählte Architektur eines trainierten Modells.
+
+    Für Ablationen (anderes Fenster, zusätzliche Merkmale) bleibt so die
+    Architektur fest; nur die Epochenzahl wird erneut per Early Stopping auf
+    dem Tune-Zeitraum bestimmt.
+    """
+    with open(Path(model_dir) / "model_bundle.json", encoding="utf-8") as file:
+        architecture = dict(json.load(file)["architecture"])
+    architecture.pop("type", None)
+    return [architecture]
+
+
 def set_seed(seed=SEED):
     tf.keras.utils.set_random_seed(seed)
     tf.config.experimental.enable_op_determinism()
