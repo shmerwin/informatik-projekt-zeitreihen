@@ -132,10 +132,14 @@ plt.show()
 korr_visitors_dauer = df.groupby("name").apply(
     lambda g: g["visitors"].corr(g["avgDuration"])
 ).mean()
+bewertung = (
+    "niedrig -> avgDuration trägt eigene Information"
+    if korr_visitors_dauer < 0.8 else "hoch -> unnötog zu visitors"
+)
 print(f"mittlere Korrelation visitors~avgDuration: {korr_visitors_dauer:.2f} "
-      f"({'niedrig -> avgDuration trägt eigene Information' if korr_visitors_dauer < 0.8 else 'hoch -> unnötog zu visitors'})")
+      f"({bewertung})")
 
-''' 
+'''
 Korrelation zwischen den Standorten, einmal roh und einmal nach
 Abzug des Tages-/Wochenendprofils je Sensor (sonst wird nur der gemeinsame
 Tagesrhythmus gemessen, nicht echte gemeinsame Schwankungen/Anomalien)

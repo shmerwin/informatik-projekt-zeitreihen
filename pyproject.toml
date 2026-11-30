@@ -1,0 +1,11 @@
+[tool.ruff]
+line-length = 100
+extend-exclude = ["Dokumentation"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "-p no:cacheprovider"
