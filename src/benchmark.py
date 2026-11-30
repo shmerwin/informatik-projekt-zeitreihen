@@ -37,9 +37,15 @@ FORECAST_VARIANTS = [
     if window or external
 ]
 TABULAR_AND_PRETRAINED = ["lightgbm", "lightgbm_ext", "chronos"]
+CUSUM_VARIANTS = [
+    f"{base}_{variant}"
+    for base in ["forecaster", "transformer", *FORECAST_VARIANTS,
+                 *TABULAR_AND_PRETRAINED]
+    for variant in ["cusum", "kombi"]
+]
 ALL_MODELS = [
     "forecaster", "transformer", *FORECAST_VARIANTS, *TABULAR_AND_PRETRAINED,
-    "autoencoder", "seasonal",
+    *CUSUM_VARIANTS, "autoencoder", "seasonal",
 ]
 
 
@@ -90,6 +96,9 @@ def _model_setup(name):
         return directory, _forecast_scores
     if name in FORECAST_VARIANTS or name in TABULAR_AND_PRETRAINED:
         return SAVED_MODELS / name, _forecast_scores
+    if name in CUSUM_VARIANTS:
+        from .cusum import cusum_scores
+        return SAVED_MODELS / name, cusum_scores
     if name == "autoencoder":
         from .autoencoder.train import MODEL_DIR as directory
         from .autoencoder.train import reconstruction_scores
@@ -114,7 +123,9 @@ def _run_one(name, data_path):
         bundle, data, masks,
         require_auxiliary=bool(bundle.get("auxiliary_features")),
     )
-    model = load_forecast_model(model_dir, bundle) if bundle.get("model") else None
+    # CUSUM-Varianten verwenden die Gewichte ihres Basismodells.
+    source_dir = SAVED_MODELS / bundle["base_model"] if bundle.get("base_model") else model_dir
+    model = load_forecast_model(source_dir, bundle) if bundle.get("model") else None
     detector, selection = select_detector(
         df, data, model, bundle, score_function
     )
