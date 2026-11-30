@@ -332,6 +332,19 @@ def windows_for_bundle(df, bundle, external=None):
     )
 
 
+def load_forecast_model(model_dir, bundle):
+    """Lädt Keras-, LightGBM- oder Chronos-Modelle mit gleicher predict-API."""
+    model_dir = Path(model_dir)
+    model_type = bundle.get("model_type", "keras")
+    if model_type == "lightgbm":
+        from ..lightgbm_model import LightGBMForecaster
+        return LightGBMForecaster.load(model_dir, bundle)
+    if model_type == "chronos":
+        from ..chronos_model import ChronosForecaster
+        return ChronosForecaster.load(model_dir, bundle)
+    return keras.models.load_model(model_dir / bundle["model"], compile=False)
+
+
 def validate_bundle_data(bundle, data, masks, require_auxiliary=False):
     """Lehnt Modell-Bundles ab, die nicht zum aktuellen Datensatz passen."""
     errors = []

@@ -13,7 +13,6 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
-import tensorflow as tf
 
 from .benchmark_evaluation import (
     TEST_SEEDS, _forecast_scores, injection_benchmark, select_detector,
@@ -22,8 +21,8 @@ from .benchmark_injections import ANOMALY_TYPES
 from .benchmark_metrics import _benchmark_rows
 from .benchmark_summary import write_summary
 from .forecaster.common import (
-    DATA_PATH, MODEL_DIR, ROOT, load_data, split_masks, validate_bundle_data,
-    windows_for_bundle,
+    DATA_PATH, MODEL_DIR, ROOT, load_data, load_forecast_model, split_masks,
+    validate_bundle_data, windows_for_bundle,
 )
 
 
@@ -37,8 +36,10 @@ FORECAST_VARIANTS = [
     for base in ["forecaster", "transformer"]
     if window or external
 ]
+TABULAR_AND_PRETRAINED = ["lightgbm", "lightgbm_ext", "chronos"]
 ALL_MODELS = [
-    "forecaster", "transformer", *FORECAST_VARIANTS, "autoencoder", "seasonal",
+    "forecaster", "transformer", *FORECAST_VARIANTS, *TABULAR_AND_PRETRAINED,
+    "autoencoder", "seasonal",
 ]
 
 
@@ -87,7 +88,7 @@ def _model_setup(name):
     if name == "transformer":
         from .transformer.train import MODEL_DIR as directory
         return directory, _forecast_scores
-    if name in FORECAST_VARIANTS:
+    if name in FORECAST_VARIANTS or name in TABULAR_AND_PRETRAINED:
         return SAVED_MODELS / name, _forecast_scores
     if name == "autoencoder":
         from .autoencoder.train import MODEL_DIR as directory
@@ -111,12 +112,9 @@ def _run_one(name, data_path):
     masks = split_masks(data)
     validate_bundle_data(
         bundle, data, masks,
-        require_auxiliary=score_function is _forecast_scores,
+        require_auxiliary=bool(bundle.get("auxiliary_features")),
     )
-    model = (
-        tf.keras.models.load_model(model_dir / bundle["model"], compile=False)
-        if bundle.get("model") else None
-    )
+    model = load_forecast_model(model_dir, bundle) if bundle.get("model") else None
     detector, selection = select_detector(
         df, data, model, bundle, score_function
     )

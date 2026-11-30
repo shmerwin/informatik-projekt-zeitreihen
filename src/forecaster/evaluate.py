@@ -16,7 +16,6 @@ import matplotlib.pyplot as plt
 from matplotlib.dates import DateFormatter
 import numpy as np
 import pandas as pd
-import tensorflow as tf
 
 from ..benchmark_metrics import (
     _classification_metrics as _binary_metrics, _ranking_metrics,
@@ -24,7 +23,8 @@ from ..benchmark_metrics import (
 from ..detector import detector_output, event_ids
 from .common import (
     ANOMALY_FEATURE, DATA_PATH, FEATURES, MODEL_DIR, anomaly_scores,
-    conformal_bounds, inverse_values, load_data, predict_quantiles,
+    conformal_bounds, inverse_values, load_data, load_forecast_model,
+    predict_quantiles,
     split_masks, validate_bundle_data, windows_for_bundle,
 )
 
@@ -303,9 +303,7 @@ def evaluate(data_path=DATA_PATH, model_dir=MODEL_DIR, labels_path=None):
     test = {name: values[masks["test_all"]] for name, values in data.items()}
     observed = test["observed"]
 
-    model = tf.keras.models.load_model(
-        model_dir / bundle["model"], compile=False
-    )
+    model = load_forecast_model(model_dir, bundle)
     quantiles = predict_quantiles(model, test)
     raw_quantiles = inverse_values(
         quantiles, test["sensor_id"], bundle["scaler"]

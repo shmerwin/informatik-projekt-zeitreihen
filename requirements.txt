@@ -5,3 +5,5 @@ numpy==2.5.0
 scikit-learn==1.9.0
 matplotlib==3.11.0
 holidays==0.109
+lightgbm==4.7.0
+optuna==5.1.0
