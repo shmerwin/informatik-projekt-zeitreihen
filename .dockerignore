@@ -1,0 +1,12 @@
+.git
+.github
+.venv
+tmp
+data
+Dokumentation
+analyse
+tests
+**/__pycache__
+saved_models/legacy
+saved_models/**/anomalies.csv
+saved_models/**/labels_template.csv
