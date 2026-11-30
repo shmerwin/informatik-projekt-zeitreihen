@@ -24,8 +24,8 @@ from ..benchmark_metrics import (
 from ..detector import detector_output, event_ids
 from .common import (
     ANOMALY_FEATURE, DATA_PATH, FEATURES, MODEL_DIR, anomaly_scores,
-    conformal_bounds, inverse_values, load_data, make_windows, predict_quantiles,
-    split_masks, validate_bundle_data,
+    conformal_bounds, inverse_values, load_data, predict_quantiles,
+    split_masks, validate_bundle_data, windows_for_bundle,
 )
 
 
@@ -297,7 +297,7 @@ def evaluate(data_path=DATA_PATH, model_dir=MODEL_DIR, labels_path=None):
     all_df = load_data(data_path, min_train_points=None)
     modeled_sensors = bundle["scaler"]["sensors"]
     df = all_df[all_df["name"].isin(modeled_sensors)].copy()
-    data = make_windows(df, bundle["scaler"])
+    data = windows_for_bundle(df, bundle)
     masks = split_masks(data)
     validate_bundle_data(bundle, data, masks, require_auxiliary=True)
     test = {name: values[masks["test_all"]] for name, values in data.items()}

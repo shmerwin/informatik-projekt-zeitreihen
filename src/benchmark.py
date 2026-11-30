@@ -20,10 +20,21 @@ from .benchmark_evaluation import (
 )
 from .benchmark_injections import ANOMALY_TYPES
 from .benchmark_metrics import _benchmark_rows
+from .benchmark_summary import write_summary
 from .forecaster.common import (
-    DATA_PATH, MODEL_DIR, load_data, make_windows, split_masks,
-    validate_bundle_data,
+    DATA_PATH, MODEL_DIR, ROOT, load_data, split_masks, validate_bundle_data,
+    windows_for_bundle,
 )
+
+
+SAVED_MODELS = ROOT / "saved_models"
+DEFAULT_MODELS = ("forecaster", "transformer", "autoencoder", "seasonal")
+# Reihenfolge im Gesamtvergleich; optionale Varianten erscheinen nur, wenn
+# für sie bereits ein Benchmarkergebnis gespeichert ist.
+ALL_MODELS = [
+    "forecaster", "transformer", "forecaster_168h", "transformer_168h",
+    "autoencoder", "seasonal",
+]
 
 
 def _mean_strong_curve(report, section, x_key, y_key):
@@ -71,6 +82,8 @@ def _model_setup(name):
     if name == "transformer":
         from .transformer.train import MODEL_DIR as directory
         return directory, _forecast_scores
+    if name in {"forecaster_168h", "transformer_168h"}:
+        return SAVED_MODELS / name, _forecast_scores
     if name == "autoencoder":
         from .autoencoder.train import MODEL_DIR as directory
         from .autoencoder.train import reconstruction_scores
@@ -89,11 +102,11 @@ def _run_one(name, data_path):
     with open(model_dir / "model_bundle.json", encoding="utf-8") as file:
         bundle = json.load(file)
     df = load_data(data_path)
-    data = make_windows(df, bundle["scaler"])
+    data = windows_for_bundle(df, bundle)
     masks = split_masks(data)
     validate_bundle_data(
         bundle, data, masks,
-        require_auxiliary=name in {"forecaster", "transformer"},
+        require_auxiliary=score_function is _forecast_scores,
     )
     model = (
         tf.keras.models.load_model(model_dir / bundle["model"], compile=False)
@@ -138,22 +151,44 @@ def _run_one(name, data_path):
     return report, [dict(model=name, **row) for row in rows]
 
 
-def run_benchmark(
-    model_names=("forecaster", "transformer", "autoencoder", "seasonal"),
-    data_path=DATA_PATH,
-):
-    """Vergleicht alle Modelle mit denselben Injektionen und Metriken."""
+def _stored_results(name):
+    """Liest frühere Benchmarkergebnisse eines nicht neu gelaufenen Modells."""
+    model_dir = Path(_model_setup(name)[0])
+    report_path = model_dir / "injection_benchmark.json"
+    rows_path = model_dir / "injection_benchmark.csv"
+    if not report_path.exists() or not rows_path.exists():
+        return None, []
+    with open(report_path, encoding="utf-8") as file:
+        report = json.load(file)
+    rows = pd.read_csv(rows_path, float_precision="round_trip").to_dict("records")
+    return report, [dict(model=name, **row) for row in rows]
+
+
+def run_benchmark(model_names=DEFAULT_MODELS, data_path=DATA_PATH):
+    """Vergleicht alle Modelle mit denselben Injektionen und Metriken.
+
+    Nur ``model_names`` werden neu bewertet. Der Gesamtvergleich übernimmt die
+    gespeicherten Ergebnisse aller übrigen Modelle, damit ein einzelner neuer
+    Lauf die bestehende Tabelle nicht verkleinert.
+    """
     reports, rows = {}, []
-    for name in model_names:
-        reports[name], model_rows = _run_one(name, data_path)
+    for name in ALL_MODELS:
+        if name in model_names:
+            report, model_rows = _run_one(name, data_path)
+        else:
+            report, model_rows = _stored_results(name)
+        if report is None:
+            continue
+        reports[name] = report
         rows.extend(model_rows)
 
-    output = Path(__file__).resolve().parents[1] / "saved_models" / "benchmark"
+    output = SAVED_MODELS / "benchmark"
     output.mkdir(parents=True, exist_ok=True)
     pd.DataFrame(rows).to_csv(output / "model_comparison.csv", index=False)
     with open(output / "model_comparison.json", "w", encoding="utf-8") as file:
         json.dump(reports, file, ensure_ascii=False, indent=2, allow_nan=False)
     _save_ranking_curves(reports, output / "roc_pr_comparison.png")
+    write_summary(pd.DataFrame(rows), reports, output)
     print(f"Modellvergleich gespeichert: {output / 'model_comparison.csv'}")
     return reports
 
@@ -162,9 +197,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--data", type=Path, default=DATA_PATH)
     parser.add_argument(
-        "--models", nargs="+",
-        choices=["forecaster", "transformer", "autoencoder", "seasonal"],
-        default=["forecaster", "transformer", "autoencoder", "seasonal"],
+        "--models", nargs="+", choices=ALL_MODELS, default=list(DEFAULT_MODELS),
     )
     args = parser.parse_args()
     run_benchmark(args.models, args.data)

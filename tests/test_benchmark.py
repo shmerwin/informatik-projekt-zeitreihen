@@ -122,7 +122,9 @@ class BenchmarkBundleTests(unittest.TestCase):
                     return_value=(model_dir, object()),
                 ),
                 patch.object(benchmark, "load_data", return_value=object()),
-                patch.object(benchmark, "make_windows", return_value=object()),
+                patch.object(
+                    benchmark, "windows_for_bundle", return_value=object(),
+                ),
                 patch.object(benchmark, "split_masks", return_value=object()),
                 patch.object(benchmark, "validate_bundle_data") as validate,
                 patch.object(

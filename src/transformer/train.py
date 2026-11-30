@@ -1,8 +1,10 @@
 """Trainiert einen kleinen Transformer für die nächste Sensorstunde.
 
 Aufruf aus dem Projektordner: ``python -m src.transformer.train``
+Mit Wochenkontext: ``python -m src.transformer.train --window-size 168``
 """
 
+import argparse
 import json
 
 import matplotlib
@@ -16,8 +18,9 @@ from tensorflow.keras import layers
 
 from ..forecaster.common import (
     ALPHA, ANOMALY_FEATURE, AUXILIARY_FEATURES, DATA_PATH, FEATURES, QUANTILES,
-    ROOT, WINDOW_SIZE, QuantileLoss, evaluation_metadata, fit_calibrator,
-    fit_scaler, load_data, make_windows, model_inputs, predict_quantiles,
+    ROOT, WINDOW_SIZE, WINDOW_SIZES, QuantileLoss, check_window_size,
+    evaluation_metadata, fit_calibrator, fit_scaler, load_data, make_windows,
+    model_dir_for_window, model_inputs, predict_quantiles,
     select_by_validation_loss, set_seed, split_masks,
 )
 
@@ -79,18 +82,18 @@ def _encoder_block(x, params, number):
     return x + layers.Dropout(params["dropout"])(feedforward)
 
 
-def build_model(n_sensors, history_channels, params):
+def build_model(n_sensors, history_channels, params, window_size=WINDOW_SIZE):
     """Transformer-Encoder mit Sensor-Kontext und linearem Prognosepfad."""
     if params["d_model"] % params["heads"]:
         raise ValueError("d_model muss durch heads teilbar sein")
 
-    history = keras.Input((WINDOW_SIZE, history_channels), name="history")
+    history = keras.Input((window_size, history_channels), name="history")
     future = keras.Input((len(AUXILIARY_FEATURES),), name="future")
     sensor_id = keras.Input((1,), dtype="int32", name="sensor_id")
 
     x = layers.Dense(params["d_model"], name="input_projection")(history)
     x = x + keras.ops.convert_to_tensor(
-        _positions(WINDOW_SIZE, params["d_model"])
+        _positions(window_size, params["d_model"])
     )
     sensor = layers.Flatten()(
         layers.Embedding(n_sensors, params["embedding"], name="sensor_embedding")(
@@ -100,7 +103,7 @@ def build_model(n_sensors, history_channels, params):
     sensor_context = layers.Dense(
         params["d_model"], use_bias=False, name="sensor_projection"
     )(sensor)
-    x = x + layers.RepeatVector(WINDOW_SIZE)(sensor_context)
+    x = x + layers.RepeatVector(window_size)(sensor_context)
     x = layers.Dropout(params["dropout"])(x)
 
     for number in range(params["blocks"]):
@@ -136,11 +139,13 @@ def build_model(n_sensors, history_channels, params):
     return model
 
 
-def train():
-    MODEL_DIR.mkdir(parents=True, exist_ok=True)
+def train(window_size=WINDOW_SIZE, model_dir=None):
+    window_size = check_window_size(window_size)
+    model_dir = model_dir or model_dir_for_window(MODEL_DIR, window_size)
+    model_dir.mkdir(parents=True, exist_ok=True)
     df = load_data(DATA_PATH)
     scaler = fit_scaler(df)
-    data = make_windows(df, scaler)
+    data = make_windows(df, scaler, window_size)
     masks = split_masks(data)
     for split in ["train", "tune", "calibration", "test"]:
         if not masks[split].any():
@@ -158,7 +163,8 @@ def train():
         if candidate is None:
             set_seed()
             candidate = build_model(
-                len(scaler["sensors"]), data["history"].shape[-1], params
+                len(scaler["sensors"]), data["history"].shape[-1], params,
+                window_size,
             )
         history = candidate.fit(
             train_inputs,
@@ -184,7 +190,8 @@ def train():
     tf.keras.backend.clear_session()
     set_seed()
     model = build_model(
-        len(scaler["sensors"]), data["history"].shape[-1], selected["params"]
+        len(scaler["sensors"]), data["history"].shape[-1], selected["params"],
+        window_size,
     )
     model.summary()
     history = model.fit(
@@ -207,7 +214,7 @@ def train():
         "features": FEATURES,
         "anomaly_feature": ANOMALY_FEATURE,
         "quantiles": QUANTILES,
-        "window_size": WINDOW_SIZE,
+        "window_size": window_size,
         "auxiliary_features": AUXILIARY_FEATURES,
         "architecture": {
             "type": "pre_norm_transformer_with_linear_skip",
@@ -241,8 +248,8 @@ def train():
         "calibrator": calibrator,
         **evaluation_metadata(data, masks),
     }
-    model.save(MODEL_DIR / bundle["model"])
-    with open(MODEL_DIR / "model_bundle.json", "w", encoding="utf-8") as file:
+    model.save(model_dir / bundle["model"])
+    with open(model_dir / "model_bundle.json", "w", encoding="utf-8") as file:
         json.dump(bundle, file, ensure_ascii=False, indent=2, allow_nan=False)
 
     search_history = selected["history"]
@@ -260,14 +267,24 @@ def train():
     plt.tick_params(labelsize=12)
     plt.legend(fontsize=12)
     plt.tight_layout()
-    plt.savefig(MODEL_DIR / "training_history.png", dpi=150)
+    plt.savefig(model_dir / "training_history.png", dpi=150)
     plt.close()
 
-    print(f"Modell gespeichert: {MODEL_DIR / bundle['model']}")
+    print(f"Modell gespeichert: {model_dir / bundle['model']}")
     print(f"Parameter: {model.count_params():,}")
     print("Alarmregel und Modellvergleich: python -m src.benchmark")
     return bundle
 
 
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--window-size", type=int, default=WINDOW_SIZE, choices=WINDOW_SIZES,
+        help="Kontextstunden; 168 speichert nach saved_models/transformer_168h",
+    )
+    args = parser.parse_args()
+    train(args.window_size)
+
+
 if __name__ == "__main__":
-    train()
+    main()

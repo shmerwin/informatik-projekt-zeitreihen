@@ -1,8 +1,10 @@
 """Trainiert und kalibriert den festgelegten LSTM-Forecaster.
 
 Aufruf aus dem Projektordner: ``python -m src.forecaster.train``
+Mit Wochenkontext: ``python -m src.forecaster.train --window-size 168``
 """
 
+import argparse
 import json
 
 import matplotlib
@@ -13,8 +15,9 @@ import tensorflow as tf
 
 from .common import (
     ALPHA, ANOMALY_FEATURE, AUXILIARY_FEATURES, DATA_PATH, FEATURES, MODEL_DIR,
-    QUANTILES, build_model, evaluation_metadata, fit_calibrator, fit_scaler,
-    load_data, make_windows, model_inputs, predict_quantiles,
+    QUANTILES, WINDOW_SIZE, WINDOW_SIZES, build_model, check_window_size,
+    evaluation_metadata, fit_calibrator, fit_scaler, load_data, make_windows,
+    model_dir_for_window, model_inputs, predict_quantiles,
     select_by_validation_loss, set_seed, split_masks,
 )
 
@@ -34,12 +37,14 @@ REDUCTION_FACTOR = 2
 MAX_MASK_HOURS = 4
 
 
-def train():
-    MODEL_DIR.mkdir(parents=True, exist_ok=True)
+def train(window_size=WINDOW_SIZE, model_dir=None):
+    window_size = check_window_size(window_size)
+    model_dir = model_dir or model_dir_for_window(MODEL_DIR, window_size)
+    model_dir.mkdir(parents=True, exist_ok=True)
 
     df = load_data(DATA_PATH)
     scaler = fit_scaler(df)
-    data = make_windows(df, scaler)
+    data = make_windows(df, scaler, window_size)
     masks = split_masks(data)
     for split in ["train", "tune", "calibration", "test"]:
         if not masks[split].any():
@@ -57,7 +62,8 @@ def train():
         if candidate is None:
             set_seed()
             candidate = build_model(
-                len(scaler["sensors"]), data["history"].shape[-1], params
+                len(scaler["sensors"]), data["history"].shape[-1], params,
+                window_size,
             )
         history = candidate.fit(
             train_inputs,
@@ -83,7 +89,8 @@ def train():
     tf.keras.backend.clear_session()
     set_seed()
     model = build_model(
-        len(scaler["sensors"]), data["history"].shape[-1], selected["params"]
+        len(scaler["sensors"]), data["history"].shape[-1], selected["params"],
+        window_size,
     )
     model.summary()
     history = model.fit(
@@ -109,7 +116,7 @@ def train():
         "features": FEATURES,
         "anomaly_feature": ANOMALY_FEATURE,
         "quantiles": QUANTILES,
-        "window_size": 24,
+        "window_size": window_size,
         "auxiliary_features": AUXILIARY_FEATURES,
         "architecture": selected["params"],
         "epochs": selected["best_epoch"],
@@ -140,8 +147,8 @@ def train():
         "calibrator": calibrator,
         **evaluation_metadata(data, masks),
     }
-    model.save(MODEL_DIR / bundle["model"])
-    with open(MODEL_DIR / "model_bundle.json", "w", encoding="utf-8") as file:
+    model.save(model_dir / bundle["model"])
+    with open(model_dir / "model_bundle.json", "w", encoding="utf-8") as file:
         json.dump(bundle, file, ensure_ascii=False, indent=2, allow_nan=False)
 
     search_history = selected["history"]
@@ -159,14 +166,24 @@ def train():
     plt.tick_params(labelsize=12)
     plt.legend(fontsize=12)
     plt.tight_layout()
-    plt.savefig(MODEL_DIR / "training_history.png", dpi=150)
+    plt.savefig(model_dir / "training_history.png", dpi=150)
     plt.close()
 
-    print(f"Modell gespeichert: {MODEL_DIR / bundle['model']}")
+    print(f"Modell gespeichert: {model_dir / bundle['model']}")
     print(f"Parameter: {model.count_params():,}")
     print("Alarmregel und Modellvergleich: python -m src.benchmark")
     return bundle
 
 
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--window-size", type=int, default=WINDOW_SIZE, choices=WINDOW_SIZES,
+        help="Kontextstunden; 168 speichert nach saved_models/forecaster_168h",
+    )
+    args = parser.parse_args()
+    train(args.window_size)
+
+
 if __name__ == "__main__":
-    train()
+    main()

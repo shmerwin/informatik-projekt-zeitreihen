@@ -24,6 +24,8 @@ FEATURES = ["visitors", "avgDuration"]
 ANOMALY_FEATURE = "visitors"
 WINDOW_SIZE = 24
 WEEKLY_LAG = 168
+# Unterstützte Kontextlängen: ein Tag (Standard) oder eine volle Woche.
+WINDOW_SIZES = (24, 168)
 QUANTILES = [0.1, 0.5, 0.9]
 AUXILIARY_FEATURES = [
     "hour_sin", "hour_cos", "weekday_sin", "weekday_cos", "weekend",
@@ -257,14 +259,40 @@ def load_data(path=DATA_PATH, min_train_points=72):
     return df.sort_values(["name", "timestamp"]).reset_index(drop=True)
 
 
+def model_dir_for_window(base_dir, window_size):
+    """Der 24h-Standard behält seinen Ordner, längere Kontexte bekommen einen eigenen."""
+    base_dir = Path(base_dir)
+    if window_size == WINDOW_SIZE:
+        return base_dir
+    return base_dir.with_name(f"{base_dir.name}_{window_size}h")
+
+
+def check_window_size(window_size):
+    if window_size not in WINDOW_SIZES:
+        raise ValueError(
+            f"window_size={window_size!r} nicht unterstützt, erlaubt: {WINDOW_SIZES}"
+        )
+    return int(window_size)
+
+
+def windows_for_bundle(df, bundle):
+    """Erzeugt die Fenster genau so, wie das gespeicherte Modell sie erwartet."""
+    return make_windows(
+        df, bundle["scaler"], bundle.get("window_size", WINDOW_SIZE)
+    )
+
+
 def validate_bundle_data(bundle, data, masks, require_auxiliary=False):
     """Lehnt Modell-Bundles ab, die nicht zum aktuellen Datensatz passen."""
     errors = []
     if bundle.get("features") != FEATURES:
         errors.append(f"features={bundle.get('features')!r} statt {FEATURES!r}")
-    if bundle.get("window_size") != WINDOW_SIZE:
+    expected_window = (
+        data["history"].shape[1] if "history" in data else WINDOW_SIZE
+    )
+    if bundle.get("window_size") != expected_window:
         errors.append(
-            f"window_size={bundle.get('window_size')!r} statt {WINDOW_SIZE}"
+            f"window_size={bundle.get('window_size')!r} statt {expected_window}"
         )
     if (
         require_auxiliary
@@ -349,8 +377,13 @@ def _calendar(times):
     ]).astype("float32")
 
 
-def make_windows(df, scaler):
-    """Erzeugt 24h-Fenster samt Kalender, Sensor-ID und Imputationsmaske."""
+def make_windows(df, scaler, window_size=WINDOW_SIZE):
+    """Erzeugt Kontextfenster samt Kalender, Sensor-ID und Imputationsmaske.
+
+    ``window_size`` ist die Zahl der Kontextstunden (24 oder 168). Die
+    saisonale t-24-Referenz und der Wochenlag t-168 bleiben davon unabhängig.
+    """
+    window_size = check_window_size(window_size)
     daten = {name: [] for name in [
         "history", "future", "sensor_id", "y_scaled", "y_raw", "observed",
         "time", "sensor", "seasonal", "seasonal_observed", "imputed_fraction",
@@ -367,11 +400,11 @@ def make_windows(df, scaler):
         kalender = _calendar(zeiten)
         dynamisch = np.column_stack([skaliert, beobachtet.astype(float), kalender])
 
-        for i in range(WINDOW_SIZE, len(gruppe)):
-            ausschnitt = zeiten[i - WINDOW_SIZE:i + 1]
+        for i in range(window_size, len(gruppe)):
+            ausschnitt = zeiten[i - window_size:i + 1]
             if not np.all((ausschnitt[1:] - ausschnitt[:-1]) == pd.Timedelta(hours=1)):
                 continue
-            history = skaliert[i - WINDOW_SIZE:i]
+            history = skaliert[i - window_size:i]
             if i >= WEEKLY_LAG and (
                 zeiten[i] - zeiten[i - WEEKLY_LAG]
                 == pd.Timedelta(hours=WEEKLY_LAG)
@@ -381,7 +414,7 @@ def make_windows(df, scaler):
             else:
                 weekly = np.zeros(len(FEATURES))
                 weekly_observed = False
-            daten["history"].append(dynamisch[i - WINDOW_SIZE:i])
+            daten["history"].append(dynamisch[i - window_size:i])
             daten["future"].append(np.concatenate([
                 kalender[i], weekly, [weekly_observed],
                 history.mean(axis=0), history.std(axis=0),
@@ -394,7 +427,7 @@ def make_windows(df, scaler):
             daten["sensor"].append(sensor)
             daten["seasonal"].append(roh[i - 24])
             daten["seasonal_observed"].append(beobachtet[i - 24])
-            daten["imputed_fraction"].append(1 - beobachtet[i - WINDOW_SIZE:i].mean())
+            daten["imputed_fraction"].append(1 - beobachtet[i - window_size:i].mean())
 
     arrays = {
         "history": np.asarray(daten["history"], dtype="float32"),
@@ -468,8 +501,8 @@ class QuantileLoss(keras.losses.Loss):
         return tf.reduce_mean(tf.maximum(q * fehler, (q - 1) * fehler), axis=(-2, -1))
 
 
-def build_model(n_sensors, history_channels, params):
-    history = keras.Input((WINDOW_SIZE, history_channels), name="history")
+def build_model(n_sensors, history_channels, params, window_size=WINDOW_SIZE):
+    history = keras.Input((window_size, history_channels), name="history")
     future = keras.Input((len(AUXILIARY_FEATURES),), name="future")
     sid = keras.Input((1,), dtype="int32", name="sensor_id")
     x = layers.LSTM(params["units"], dropout=params["dropout"])(history)

@@ -7,8 +7,8 @@ from .benchmark_injections import ANOMALY_TYPES, _inject, _injection_events
 from .benchmark_metrics import _aggregate_injection_runs, _evaluate_injection_run
 from .detector import detector_output
 from .forecaster.common import (
-    CALIBRATION_END, TUNE_END, WEEKLY_LAG, anomaly_scores, make_windows,
-    predict_quantiles,
+    CALIBRATION_END, TUNE_END, WEEKLY_LAG, WINDOW_SIZE, anomaly_scores,
+    predict_quantiles, windows_for_bundle,
 )
 
 
@@ -28,6 +28,13 @@ def _empirical_threshold(scores, alpha):
         raise ValueError("Für die Schwelle liegen keine endlichen Scores vor")
     rank = min(len(values), int(np.ceil((len(values) + 1) * (1 - alpha))))
     return float(values[rank - 1])
+
+
+def _lead_in(bundle):
+    """Vorlauf, damit auch die ersten Zielstunden vollständige Kontexte haben."""
+    return pd.Timedelta(
+        hours=max(WEEKLY_LAG, bundle.get("window_size", WINDOW_SIZE))
+    )
 
 
 def _forecast_scores(data, model, bundle):
@@ -60,7 +67,7 @@ def _prepare_injection_runs(
         base_data, model, bundle, start, end, score_function
     )
     timestamps = pd.to_datetime(df["timestamp"], utc=True)
-    relevant = timestamps >= start - pd.Timedelta(hours=WEEKLY_LAG)
+    relevant = timestamps >= start - _lead_in(bundle)
     if end is not None:
         relevant &= timestamps < end
     period_df = df.loc[relevant].copy()
@@ -84,7 +91,7 @@ def _prepare_injection_runs(
                 )
                 if not label_keys:
                     continue
-                injected_data = make_windows(injected_df, bundle["scaler"])
+                injected_data = windows_for_bundle(injected_df, bundle)
                 injected, score = _period_scores(
                     injected_data, model, bundle, start, end, score_function
                 )
@@ -125,7 +132,7 @@ def _noise_robustness(df, base, model, bundle, score_function=None):
     base_keys = list(zip(base["data"]["sensor"], base["data"]["time"]))
     timestamps = pd.to_datetime(df["timestamp"], utc=True)
     period_df = df.loc[
-        timestamps >= CALIBRATION_END - pd.Timedelta(hours=WEEKLY_LAG)
+        timestamps >= CALIBRATION_END - _lead_in(bundle)
     ].copy()
     observed = data["observed"]
     base_alarm, _, _ = detector_output(
@@ -142,7 +149,7 @@ def _noise_robustness(df, base, model, bundle, score_function=None):
     }
     for number, strength in enumerate(NOISE_STRENGTHS):
         noisy_df = _add_count_noise(period_df, strength, NOISE_SEED + number)
-        noisy_data = make_windows(noisy_df, bundle["scaler"])
+        noisy_data = windows_for_bundle(noisy_df, bundle)
         noisy, score = _period_scores(
             noisy_data, model, bundle, CALIBRATION_END, None, score_function
         )
