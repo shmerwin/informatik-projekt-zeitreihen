@@ -2,6 +2,7 @@
 
 Aufruf aus dem Projektordner: ``python -m src.transformer.train``
 Mit Wochenkontext: ``python -m src.transformer.train --window-size 168``
+Mit Wetter und Feiertagen: ``python -m src.transformer.train --external``
 """
 
 import argparse
@@ -21,9 +22,10 @@ from ..forecaster.common import (
     ALPHA, ANOMALY_FEATURE, AUXILIARY_FEATURES, DATA_PATH, FEATURES, QUANTILES,
     ROOT, WINDOW_SIZE, WINDOW_SIZES, QuantileLoss, candidates_from, check_window_size,
     evaluation_metadata, fit_calibrator, fit_scaler, load_data, make_windows,
-    model_dir_for_window, model_inputs, predict_quantiles,
+    auxiliary_features, model_dir_for_window, model_inputs, predict_quantiles,
     select_by_validation_loss, set_seed, split_masks,
 )
+from ..external_features import EXTERNAL_FEATURES, load_external_features
 
 
 MODEL_DIR = ROOT / "saved_models" / "transformer"
@@ -83,13 +85,16 @@ def _encoder_block(x, params, number):
     return x + layers.Dropout(params["dropout"])(feedforward)
 
 
-def build_model(n_sensors, history_channels, params, window_size=WINDOW_SIZE):
+def build_model(
+    n_sensors, history_channels, params, window_size=WINDOW_SIZE,
+    future_size=len(AUXILIARY_FEATURES),
+):
     """Transformer-Encoder mit Sensor-Kontext und linearem Prognosepfad."""
     if params["d_model"] % params["heads"]:
         raise ValueError("d_model muss durch heads teilbar sein")
 
     history = keras.Input((window_size, history_channels), name="history")
-    future = keras.Input((len(AUXILIARY_FEATURES),), name="future")
+    future = keras.Input((future_size,), name="future")
     sensor_id = keras.Input((1,), dtype="int32", name="sensor_id")
 
     x = layers.Dense(params["d_model"], name="input_projection")(history)
@@ -140,14 +145,20 @@ def build_model(n_sensors, history_channels, params, window_size=WINDOW_SIZE):
     return model
 
 
-def train(window_size=WINDOW_SIZE, model_dir=None, params_from=None):
+def train(window_size=WINDOW_SIZE, external=False, model_dir=None, params_from=None):
     window_size = check_window_size(window_size)
     candidates = candidates_from(params_from) if params_from else CANDIDATES
-    model_dir = model_dir or model_dir_for_window(MODEL_DIR, window_size)
+    model_dir = model_dir or model_dir_for_window(
+        MODEL_DIR, window_size, external
+    )
     model_dir.mkdir(parents=True, exist_ok=True)
+    external_names = list(EXTERNAL_FEATURES) if external else []
     df = load_data(DATA_PATH)
     scaler = fit_scaler(df)
-    data = make_windows(df, scaler, window_size)
+    data = make_windows(
+        df, scaler, window_size,
+        load_external_features()[external_names] if external else None,
+    )
     masks = split_masks(data)
     for split in ["train", "tune", "calibration", "test"]:
         if not masks[split].any():
@@ -166,7 +177,7 @@ def train(window_size=WINDOW_SIZE, model_dir=None, params_from=None):
             set_seed()
             candidate = build_model(
                 len(scaler["sensors"]), data["history"].shape[-1], params,
-                window_size,
+                window_size, data["future"].shape[-1],
             )
         history = candidate.fit(
             train_inputs,
@@ -193,7 +204,7 @@ def train(window_size=WINDOW_SIZE, model_dir=None, params_from=None):
     set_seed()
     model = build_model(
         len(scaler["sensors"]), data["history"].shape[-1], selected["params"],
-        window_size,
+        window_size, data["future"].shape[-1],
     )
     model.summary()
     history = model.fit(
@@ -217,7 +228,8 @@ def train(window_size=WINDOW_SIZE, model_dir=None, params_from=None):
         "anomaly_feature": ANOMALY_FEATURE,
         "quantiles": QUANTILES,
         "window_size": window_size,
-        "auxiliary_features": AUXILIARY_FEATURES,
+        "auxiliary_features": auxiliary_features(external_names),
+        "external_features": external_names,
         "architecture": {
             "type": "pre_norm_transformer_with_linear_skip",
             **selected["params"],
@@ -286,12 +298,16 @@ def main():
         help="Kontextstunden; 168 speichert nach saved_models/transformer_168h",
     )
     parser.add_argument(
+        "--external", action="store_true",
+        help="Wetter, Feiertage und Schulferien als zusätzliche Merkmale",
+    )
+    parser.add_argument(
         "--params-from", type=Path,
         help="Architektur aus diesem Modellordner übernehmen statt neu zu suchen, "
              "z. B. saved_models/transformer",
     )
     args = parser.parse_args()
-    train(args.window_size, params_from=args.params_from)
+    train(args.window_size, args.external, params_from=args.params_from)
 
 
 if __name__ == "__main__":

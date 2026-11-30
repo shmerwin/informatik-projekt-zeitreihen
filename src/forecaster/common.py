@@ -34,6 +34,17 @@ AUXILIARY_FEATURES = [
     "avgDuration_history_mean", "visitors_history_std",
     "avgDuration_history_std",
 ]
+# Position, ab der die Kontextstatistik im future-Vektor steht. Externe
+# Merkmale werden davor eingefügt, damit alte Modelle unverändert bleiben.
+_STATISTICS_START = 8
+
+
+def auxiliary_features(external=()):
+    """Merkmalsnamen des future-Vektors, optional mit externen Merkmalen."""
+    return (
+        AUXILIARY_FEATURES[:_STATISTICS_START] + list(external)
+        + AUXILIARY_FEATURES[_STATISTICS_START:]
+    )
 TRAIN_END = pd.Timestamp(TRAIN_END_UTC)
 TUNE_END = pd.Timestamp(TUNE_END_UTC)
 CALIBRATION_END = pd.Timestamp(CALIBRATION_END_UTC)
@@ -272,12 +283,19 @@ def load_data(path=DATA_PATH, min_train_points=72):
     return df.sort_values(["name", "timestamp"]).reset_index(drop=True)
 
 
-def model_dir_for_window(base_dir, window_size):
-    """Der 24h-Standard behält seinen Ordner, längere Kontexte bekommen einen eigenen."""
+def model_dir_for_window(base_dir, window_size, external=False):
+    """Der 24h-Standard behält seinen Ordner, Varianten bekommen einen eigenen.
+
+    Beispiele: ``forecaster``, ``forecaster_168h``, ``forecaster_ext``,
+    ``forecaster_168h_ext``.
+    """
     base_dir = Path(base_dir)
-    if window_size == WINDOW_SIZE:
-        return base_dir
-    return base_dir.with_name(f"{base_dir.name}_{window_size}h")
+    name = base_dir.name
+    if window_size != WINDOW_SIZE:
+        name += f"_{window_size}h"
+    if external:
+        name += "_ext"
+    return base_dir.with_name(name)
 
 
 def check_window_size(window_size):
@@ -288,10 +306,29 @@ def check_window_size(window_size):
     return int(window_size)
 
 
-def windows_for_bundle(df, bundle):
-    """Erzeugt die Fenster genau so, wie das gespeicherte Modell sie erwartet."""
+def external_for_bundle(bundle):
+    """Lädt die externen Merkmale, die ein Modell beim Training gesehen hat."""
+    names = bundle.get("external_features") or []
+    if not names:
+        return None
+    from ..external_features import load_external_features
+    return load_external_features()[names]
+
+
+def windows_for_bundle(df, bundle, external=None):
+    """Erzeugt die Fenster genau so, wie das gespeicherte Modell sie erwartet.
+
+    ``external`` ersetzt die zwischengespeicherten Trainingsmerkmale, etwa im
+    Live-Betrieb mit aktuellem Wetter.
+    """
+    if external is None:
+        external = external_for_bundle(bundle)
+    elif bundle.get("external_features"):
+        external = external[bundle["external_features"]]
+    else:
+        external = None
     return make_windows(
-        df, bundle["scaler"], bundle.get("window_size", WINDOW_SIZE)
+        df, bundle["scaler"], bundle.get("window_size", WINDOW_SIZE), external
     )
 
 
@@ -309,7 +346,8 @@ def validate_bundle_data(bundle, data, masks, require_auxiliary=False):
         )
     if (
         require_auxiliary
-        and bundle.get("auxiliary_features") != AUXILIARY_FEATURES
+        and bundle.get("auxiliary_features")
+        != auxiliary_features(bundle.get("external_features") or [])
     ):
         errors.append("auxiliary_features passen nicht zur aktuellen Fensterlogik")
 
@@ -390,11 +428,13 @@ def _calendar(times):
     ]).astype("float32")
 
 
-def make_windows(df, scaler, window_size=WINDOW_SIZE):
+def make_windows(df, scaler, window_size=WINDOW_SIZE, external=None):
     """Erzeugt Kontextfenster samt Kalender, Sensor-ID und Imputationsmaske.
 
     ``window_size`` ist die Zahl der Kontextstunden (24 oder 168). Die
     saisonale t-24-Referenz und der Wochenlag t-168 bleiben davon unabhängig.
+    ``external`` ist optional eine stündliche Tabelle (UTC-Index) mit Merkmalen,
+    die zur Zielstunde bekannt sind, etwa Wetter oder Feiertage.
     """
     window_size = check_window_size(window_size)
     daten = {name: [] for name in [
@@ -412,6 +452,12 @@ def make_windows(df, scaler, window_size=WINDOW_SIZE):
         zeiten = pd.DatetimeIndex(gruppe["timestamp"])
         kalender = _calendar(zeiten)
         dynamisch = np.column_stack([skaliert, beobachtet.astype(float), kalender])
+        if external is None:
+            extern = np.zeros((len(gruppe), 0))
+        else:
+            extern = external.reindex(zeiten).to_numpy(float)
+            if not np.isfinite(extern).all():
+                raise ValueError(f"Externe Merkmale fehlen für {sensor}")
 
         for i in range(window_size, len(gruppe)):
             ausschnitt = zeiten[i - window_size:i + 1]
@@ -429,7 +475,7 @@ def make_windows(df, scaler, window_size=WINDOW_SIZE):
                 weekly_observed = False
             daten["history"].append(dynamisch[i - window_size:i])
             daten["future"].append(np.concatenate([
-                kalender[i], weekly, [weekly_observed],
+                kalender[i], weekly, [weekly_observed], extern[i],
                 history.mean(axis=0), history.std(axis=0),
             ]))
             daten["sensor_id"].append([sid])
@@ -514,9 +560,12 @@ class QuantileLoss(keras.losses.Loss):
         return tf.reduce_mean(tf.maximum(q * fehler, (q - 1) * fehler), axis=(-2, -1))
 
 
-def build_model(n_sensors, history_channels, params, window_size=WINDOW_SIZE):
+def build_model(
+    n_sensors, history_channels, params, window_size=WINDOW_SIZE,
+    future_size=len(AUXILIARY_FEATURES),
+):
     history = keras.Input((window_size, history_channels), name="history")
-    future = keras.Input((len(AUXILIARY_FEATURES),), name="future")
+    future = keras.Input((future_size,), name="future")
     sid = keras.Input((1,), dtype="int32", name="sensor_id")
     x = layers.LSTM(params["units"], dropout=params["dropout"])(history)
     sensor = layers.Flatten()(layers.Embedding(n_sensors, params["embedding"])(sid))

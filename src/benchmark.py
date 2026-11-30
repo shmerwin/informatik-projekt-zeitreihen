@@ -31,9 +31,14 @@ SAVED_MODELS = ROOT / "saved_models"
 DEFAULT_MODELS = ("forecaster", "transformer", "autoencoder", "seasonal")
 # Reihenfolge im Gesamtvergleich; optionale Varianten erscheinen nur, wenn
 # für sie bereits ein Benchmarkergebnis gespeichert ist.
+FORECAST_VARIANTS = [
+    f"{base}{window}{external}"
+    for window in ["_168h", ""] for external in ["", "_ext"]
+    for base in ["forecaster", "transformer"]
+    if window or external
+]
 ALL_MODELS = [
-    "forecaster", "transformer", "forecaster_168h", "transformer_168h",
-    "autoencoder", "seasonal",
+    "forecaster", "transformer", *FORECAST_VARIANTS, "autoencoder", "seasonal",
 ]
 
 
@@ -82,7 +87,7 @@ def _model_setup(name):
     if name == "transformer":
         from .transformer.train import MODEL_DIR as directory
         return directory, _forecast_scores
-    if name in {"forecaster_168h", "transformer_168h"}:
+    if name in FORECAST_VARIANTS:
         return SAVED_MODELS / name, _forecast_scores
     if name == "autoencoder":
         from .autoencoder.train import MODEL_DIR as directory
