@@ -28,16 +28,25 @@ SAVED_MODELS = ROOT / "saved_models"
 LIVE_MODELS = [
     "forecaster", "transformer", "forecaster_168h", "transformer_168h",
     "forecaster_ext", "transformer_ext", "lightgbm", "lightgbm_ext",
-    "forecaster_kombi", "seasonal",
+    "forecaster_kombi", "lightgbm_ext_kombi", "seasonal",
 ]
 
 
 def available_models(names=LIVE_MODELS, saved_models=SAVED_MODELS):
-    """Nur Modelle mit Bundle und im Benchmark gewählter Alarmregel."""
+    """Nur Modelle mit Bundle, gewählter Alarmregel und vorhandenen Gewichten.
+
+    LightGBM-Booster liegen nicht im Repository und fehlen daher, bis
+    ``python -m src.lightgbm_model`` einmal gelaufen ist.
+    """
     result = []
     for name in names:
         path = Path(saved_models) / name / "model_bundle.json"
-        if path.exists() and "detector" in json.loads(path.read_text("utf-8")):
+        if not path.exists():
+            continue
+        bundle = json.loads(path.read_text("utf-8"))
+        source = Path(saved_models) / bundle.get("base_model", name)
+        weights = [source / entry["file"] for entry in bundle.get("boosters", [])]
+        if "detector" in bundle and all(file.exists() for file in weights):
             result.append(name)
     return result
 

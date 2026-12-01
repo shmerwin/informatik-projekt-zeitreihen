@@ -66,6 +66,15 @@ class LiveTests(unittest.TestCase):
             self.assertEqual(models, ["forecaster"])
             self.assertEqual(model_sensors(models, root), ["A", "B"])
 
+            # LightGBM erscheint erst, wenn die Booster lokal trainiert wurden.
+            (root / "lightgbm").mkdir()
+            (root / "lightgbm" / "model_bundle.json").write_text(json.dumps({
+                "detector": {}, "boosters": [{"file": "booster.txt"}],
+            }))
+            self.assertEqual(available_models(["lightgbm"], root), [])
+            (root / "lightgbm" / "booster.txt").write_text("tree")
+            self.assertEqual(available_models(["lightgbm"], root), ["lightgbm"])
+
 
 if __name__ == "__main__":
     unittest.main()

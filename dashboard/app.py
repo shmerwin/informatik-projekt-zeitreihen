@@ -29,6 +29,7 @@ MODEL_LABELS = {
     "lightgbm": "LightGBM",
     "lightgbm_ext": "LightGBM + Wetter/Feiertage",
     "forecaster_kombi": "LSTM + CUSUM",
+    "lightgbm_ext_kombi": "LightGBM + Wetter + CUSUM",
     "seasonal": "Saisonale t-24-Baseline",
 }
 
