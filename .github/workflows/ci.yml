@@ -31,3 +31,22 @@ jobs:
 
       - name: Tests
         run: python -m pytest -q
+
+  docker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Dashboard-Image bauen
+        run: docker build -t passanten-dashboard .
+
+      - name: Dashboard startet im Container
+        run: |
+          docker run -d --name dashboard -p 8501:8501 passanten-dashboard
+          for i in $(seq 1 30); do
+            curl -sf http://localhost:8501/_stcore/health && exit 0
+            sleep 2
+          done
+          docker logs dashboard
+          exit 1
