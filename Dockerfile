@@ -17,6 +17,7 @@ RUN python -m pip install --no-cache-dir -r requirements-dashboard.txt
 
 COPY src ./src
 COPY dashboard ./dashboard
+COPY .streamlit ./.streamlit
 COPY saved_models ./saved_models
 
 EXPOSE 8501
