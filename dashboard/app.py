@@ -60,32 +60,39 @@ def run_models(names, frame, external):
     return (pd.concat(results, ignore_index=True) if results else None), errors
 
 
-def sensor_chart(sensor_results, shown_from):
+def sensor_chart(sensor_results, shown_from, band_model):
+    """Messwerte, Prognoseband eines Modells und Alarme aller Modelle."""
     base = sensor_results[sensor_results["time"] >= shown_from]
     reference = base.drop_duplicates("time")
+    x = alt.X("time:T", title="Zeit (UTC)")
     layers = []
-    band = base.dropna(subset=["lower"]) if "lower" in base else base.iloc[0:0]
-    if not band.empty:
-        layers.append(alt.Chart(band).mark_area(opacity=0.15).encode(
-            x="time:T", y="lower:Q", y2="upper:Q", color=alt.Color(
-                "model:N", title="Modell", scale=alt.Scale(scheme="tableau10"),
-            ),
+    band = base[base["model"] == band_model]
+    if "lower" in band and band["lower"].notna().any():
+        label = MODEL_LABELS.get(band_model, band_model)
+        layers.append(alt.Chart(band.dropna(subset=["lower"])).mark_area(
+            opacity=0.25, color="#9ecae1",
+        ).encode(
+            x=x, y="lower:Q", y2="upper:Q",
+            tooltip=[alt.Tooltip("lower:Q", format=".0f", title=f"untere Grenze ({label})"),
+                     alt.Tooltip("upper:Q", format=".0f", title="obere Grenze")],
         ))
-    layers.append(alt.Chart(reference).mark_line(color="#333333").encode(
-        x=alt.X("time:T", title="Zeit (UTC)"),
-        y=alt.Y("visitors:Q", title="Besucher pro Stunde"),
+    layers.append(alt.Chart(reference).mark_line(color="#222222", strokeWidth=1.4).encode(
+        x=x, y=alt.Y("visitors:Q", title="Besucher pro Stunde"),
         tooltip=["time:T", "visitors:Q"],
     ))
-    alarms = base[base["alarm"]]
+    alarms = base[base["alarm"]].assign(
+        label=lambda frame: frame["model"].map(lambda name: MODEL_LABELS.get(name, name))
+    )
     if not alarms.empty:
         layers.append(alt.Chart(alarms).mark_point(
-            size=90, filled=True, shape="triangle-up",
+            size=110, filled=True, opacity=0.9, stroke="white", strokeWidth=0.8,
         ).encode(
-            x="time:T", y="visitors:Q",
-            color=alt.Color("model:N", scale=alt.Scale(scheme="tableau10")),
-            tooltip=["model:N", "time:T", "visitors:Q", alt.Tooltip("score:Q", format=".2f")],
+            x=x, y="visitors:Q",
+            color=alt.Color("label:N", title="Alarm von", scale=alt.Scale(scheme="set1")),
+            shape=alt.Shape("label:N", title="Alarm von"),
+            tooltip=["label:N", "time:T", "visitors:Q", alt.Tooltip("score:Q", format=".2f")],
         ))
-    return alt.layer(*layers).properties(height=360).interactive()
+    return alt.layer(*layers).properties(height=380).interactive()
 
 
 st.title("Passantenfrequenz Bad Nauheim – Live-Anomalien")
@@ -152,8 +159,12 @@ with overview:
         st.metric("Sensoren mit Alarm", f"{len(alarm_counts)} von {len(sensors)}")
 
     st.altair_chart(
-        sensor_chart(results[results["sensor"] == sensor], shown_from),
+        sensor_chart(results[results["sensor"] == sensor], shown_from, chosen[0]),
         use_container_width=True,
+    )
+    st.caption(
+        f"Schwarz: gemessene Besucher. Blaues Band: kalibriertes Prognoseintervall von "
+        f"{MODEL_LABELS.get(chosen[0], chosen[0])}. Punkte: Alarmstunden je Modell."
     )
     st.subheader("Alarmereignisse im Zeitraum")
     events = anomaly_table(recent)
