@@ -59,3 +59,7 @@ Thumbs.db
 *.keras
 # Gespeicherte Modelle (je wenige 100 KB bis ~1 MB) gehören zum Ergebnis.
 !saved_models/*/*.keras
+
+# LightGBM-Booster (~70 MB) sind in wenigen Minuten reproduzierbar:
+# python -m src.lightgbm_model [--external]
+saved_models/*/booster_*.txt
