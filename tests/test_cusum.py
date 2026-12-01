@@ -43,6 +43,15 @@ class CusumTests(unittest.TestCase):
         statistic = cusum_statistic(long, ["A"] * 10, hours(10), max_hold=6)
         self.assertEqual(statistic[-1], 1)
 
+    def test_restart_after_signal_shortens_the_tail(self):
+        z = np.r_[np.full(4, 3.0), np.zeros(6)]
+        plain = cusum_statistic(z, ["A"] * 10, hours(10))
+        restarted = cusum_statistic(z, ["A"] * 10, hours(10), restart_threshold=4.0)
+        # Ohne Neustart bleibt die Summe noch Stunden nach dem Ereignis hoch.
+        self.assertGreater(plain[-1], 4.0)
+        np.testing.assert_allclose(restarted[:4], [2.5, 5.0, 2.5, 5.0])
+        np.testing.assert_array_equal(restarted[4:], 0)
+
     def test_residual_is_signed_and_scaled_by_interval_width(self):
         prediction = np.zeros((2, 2, 3))
         prediction[:, 0] = [[8, 10, 12], [8, 10, 12]]

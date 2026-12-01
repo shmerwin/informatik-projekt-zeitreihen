@@ -11,6 +11,10 @@ summiert dagegen kleine, gleichgerichtete Abweichungen über mehrere Stunden:
 ``k`` ist die übliche Toleranz von 0,5 Standardabweichungen. Fehlende oder
 imputierte Stunden halten die Summen an; nach mehr als ``MAX_HOLD_HOURS``
 solchen Stunden, einem Sensorwechsel oder einer Zeitlücke beginnt die Summe neu.
+Wie bei Kontrollkarten üblich startet die Summe außerdem nach einem Signal neu
+(Statistik über dem 99-%-Quantil der Kalibrierung). Ohne Neustart baut sich die
+Summe nach einem Ereignis nur um ``k`` pro Stunde ab und erzeugt lange,
+von imputierten Stunden zerstückelte Nachlauf-Alarme.
 
 Zwei Varianten werden im Benchmark bewertet:
 
@@ -50,7 +54,10 @@ def standardized_residuals(actual, prediction, calibrator):
     return (actual[:, target] - median) / width
 
 
-def cusum_statistic(z, sensors, times, allowance=ALLOWANCE, max_hold=MAX_HOLD_HOURS):
+def cusum_statistic(
+    z, sensors, times, allowance=ALLOWANCE, max_hold=MAX_HOLD_HOURS,
+    restart_threshold=None,
+):
     """Zweiseitiges CUSUM je Sensor in zeitlicher Reihenfolge der Daten."""
     z = np.asarray(z, float)
     times = np.asarray(times, dtype="datetime64[us]")
@@ -72,6 +79,8 @@ def cusum_statistic(z, sensors, times, allowance=ALLOWANCE, max_hold=MAX_HOLD_HO
         upper = max(0.0, upper + z[i] - allowance)
         lower = max(0.0, lower - z[i] - allowance)
         result[i] = max(upper, lower)
+        if restart_threshold is not None and result[i] > restart_threshold:
+            upper = lower = 0.0
     return result
 
 
@@ -91,6 +100,7 @@ def cusum_scores(data, model, bundle):
     statistic = cusum_statistic(
         _robust_z(data, prediction, bundle), data["sensor"], data["time"],
         bundle["cusum"]["allowance"],
+        restart_threshold=bundle["cusum"].get("restart_threshold"),
     )
     config = bundle["cusum"]
     if config["variant"] == "cusum":
@@ -133,6 +143,11 @@ def prepare(base, data_path=DATA_PATH):
     robust[calibration["observed"]] = (z - center) / scale
     statistic = cusum_statistic(
         robust, calibration["sensor"], calibration["time"], ALLOWANCE
+    )
+    config["restart_threshold"] = float(np.nanquantile(statistic, NORMALIZING_QUANTILE))
+    statistic = cusum_statistic(
+        robust, calibration["sensor"], calibration["time"], ALLOWANCE,
+        restart_threshold=config["restart_threshold"],
     )
     _, point, _ = anomaly_scores(
         calibration["y_scaled"], prediction, bundle["calibrator"]
