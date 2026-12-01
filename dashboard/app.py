@@ -24,10 +24,11 @@ MODEL_LABELS = {
     "transformer": "Transformer (24h)",
     "forecaster_168h": "LSTM-Forecaster (168h)",
     "transformer_168h": "Transformer (168h)",
-    "forecaster_ext": "LSTM + Wetter/Feiertage",
-    "transformer_ext": "Transformer + Wetter/Feiertage",
+    "forecaster_168h_ext": "LSTM (168h) + Wetter/Feiertage",
+    "transformer_168h_ext": "Transformer (168h) + Wetter/Feiertage",
     "lightgbm": "LightGBM",
     "lightgbm_ext": "LightGBM + Wetter/Feiertage",
+    "chronos": "Chronos-Bolt (zero-shot)",
     "forecaster_kombi": "LSTM + CUSUM",
     "lightgbm_ext_kombi": "LightGBM + Wetter + CUSUM",
     "seasonal": "Saisonale t-24-Baseline",
@@ -102,7 +103,10 @@ if not models:
 with st.sidebar:
     st.header("Einstellungen")
     days = st.slider("Angezeigte Tage", 2, 21, 7)
-    default = [name for name in ["forecaster", "transformer", "lightgbm"] if name in models]
+    default = [
+        name for name in ["forecaster_168h", "transformer_168h_ext", "lightgbm_ext"]
+        if name in models
+    ]
     chosen = st.multiselect(
         "Modelle", models, default=default or models[:1],
         format_func=lambda name: MODEL_LABELS.get(name, name),

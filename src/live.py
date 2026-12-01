@@ -5,6 +5,7 @@ auch aus einem Notebook oder Skript genutzt werden können. Das Dashboard liegt
 in ``dashboard/app.py``.
 """
 
+import importlib.util
 import json
 import tempfile
 from datetime import datetime, timedelta, timezone
@@ -27,8 +28,8 @@ SAVED_MODELS = ROOT / "saved_models"
 # Modelle, die das Dashboard anbietet, sofern ein kalibriertes Bundle existiert.
 LIVE_MODELS = [
     "forecaster", "transformer", "forecaster_168h", "transformer_168h",
-    "forecaster_ext", "transformer_ext", "lightgbm", "lightgbm_ext",
-    "forecaster_kombi", "lightgbm_ext_kombi", "seasonal",
+    "forecaster_168h_ext", "transformer_168h_ext", "lightgbm", "lightgbm_ext",
+    "chronos", "forecaster_kombi", "lightgbm_ext_kombi", "seasonal",
 ]
 
 
@@ -36,7 +37,8 @@ def available_models(names=LIVE_MODELS, saved_models=SAVED_MODELS):
     """Nur Modelle mit Bundle, gewählter Alarmregel und vorhandenen Gewichten.
 
     LightGBM-Booster liegen nicht im Repository und fehlen daher, bis
-    ``python -m src.lightgbm_model`` einmal gelaufen ist.
+    ``python -m src.lightgbm_model`` einmal gelaufen ist. Chronos erscheint nur,
+    wenn das optionale Paket installiert ist.
     """
     result = []
     for name in names:
@@ -46,6 +48,8 @@ def available_models(names=LIVE_MODELS, saved_models=SAVED_MODELS):
         bundle = json.loads(path.read_text("utf-8"))
         source = Path(saved_models) / bundle.get("base_model", name)
         weights = [source / entry["file"] for entry in bundle.get("boosters", [])]
+        if bundle.get("model_type") == "chronos" and not importlib.util.find_spec("chronos"):
+            continue  # optional, benötigt PyTorch (requirements-chronos.txt)
         if "detector" in bundle and all(file.exists() for file in weights):
             result.append(name)
     return result
